@@ -1,0 +1,12 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'com.glowsiege.ar'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'com.glowsiege.ar'
+        minSdk 26
+        targetSdk 36
+        versionCode 1
+        versionName '1.0'
+    }
+}

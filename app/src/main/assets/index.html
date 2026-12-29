@@ -1,0 +1,81 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#0b0f1c;color:#fff;font:bold 16px sans-serif;touch-action:none;user-select:none}
+video,canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
+#hud{position:fixed;top:10px;left:24px;right:24px;display:flex;justify-content:space-between;text-shadow:0 0 4px #000}
+button{position:fixed;border:2px solid #4ff;background:#0008;color:#fff;font:bold 18px sans-serif;border-radius:50%;width:92px;height:92px}
+#fire{right:30px;bottom:30px}#reload{left:30px;bottom:30px}
+#menu{position:fixed;inset:0;background:#000c;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+#start{position:static;border-radius:12px;width:200px;height:56px}
+</style>
+<video id="v" autoplay playsinline muted></video><canvas id="c"></canvas>
+<div id="hud"><span id="hp"></span><span id="info"></span><span id="ammo"></span></div>
+<button id="reload">RELOAD</button><button id="fire">FIRE</button>
+<div id="menu"><h1>GLOW SIEGE AR</h1><p id="msg">Turn around to find drones. Drag to aim if your phone has no gyroscope.<br>Play indoors and watch your surroundings.</p><button id="start">START</button></div>
+<script>
+const $=id=>document.getElementById(id),cv=$('c'),g=cv.getContext('2d');
+let W,H,scale=Math.min(devicePixelRatio||1,1.5),yaw=0,pitch=0,dYaw=0,dPitch=0,gyro=false;
+let run=false,hp,ammo,score,wave,drones=[],beam=0,hit=0,reloading=0,firing=false,cool=0,last=0,slow=0,ac;
+let best=0;try{best=+localStorage.getItem('best')||0}catch(e){}
+function size(){W=innerWidth;H=innerHeight;cv.width=W*scale;cv.height=H*scale;g.setTransform(scale,0,0,scale,0,0)}
+addEventListener('resize',size);size();
+addEventListener('deviceorientation',e=>{
+ if(e.beta==null)return;gyro=true;
+ const r=Math.PI/180,a=e.alpha*r,b=e.beta*r,c=e.gamma*r;
+ const x=-(Math.cos(a)*Math.sin(c)+Math.sin(a)*Math.sin(b)*Math.cos(c));
+ const y=-(Math.sin(a)*Math.sin(c)-Math.cos(a)*Math.sin(b)*Math.cos(c));
+ yaw=Math.atan2(x,y);pitch=Math.asin(Math.max(-1,Math.min(1,-Math.cos(b)*Math.cos(c))));
+});
+let px,py,pid=null;
+cv.onpointerdown=e=>{pid=e.pointerId;px=e.clientX;py=e.clientY};
+cv.onpointermove=e=>{if(e.pointerId!==pid)return;dYaw-=(e.clientX-px)*.004;dPitch+=(e.clientY-py)*.004;px=e.clientX;py=e.clientY};
+cv.onpointerup=cv.onpointercancel=()=>pid=null;
+function beep(f,t){if(!ac)return;const o=ac.createOscillator(),v=ac.createGain();o.type='square';o.frequency.value=f;v.gain.setValueAtTime(.08,ac.currentTime);v.gain.exponentialRampToValueAtTime(.001,ac.currentTime+t);o.connect(v);v.connect(ac.destination);o.start();o.stop(ac.currentTime+t)}
+async function camera(){
+ if($('v').srcObject)return;
+ try{$('v').srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:640},height:{ideal:480}}})}catch(e){}
+}
+document.addEventListener('visibilitychange',()=>{const s=$('v').srcObject;if(document.hidden){if(s){s.getTracks().forEach(t=>t.stop());$('v').srcObject=null}firing=false}else camera()});
+function spawn(){
+ wave++;const boss=wave%5===0,n=boss?1:Math.min(2+wave,9);
+ for(let i=0;i<n;i++)drones.push({yaw:yaw+dYaw+(Math.random()-.5)*(wave<3?2:6),pitch:pitch+dPitch+(Math.random()-.5)*.6,d:6+Math.random()*3,hp:boss?20+wave:2,boss,t:Math.random()*6,charge:3+Math.random()*3});
+}
+$('start').onclick=()=>{ac=ac||new AudioContext();camera();hp=100;ammo=20;score=0;wave=0;drones=[];reloading=0;dYaw=-yaw;dPitch=-pitch;if(gyro){dYaw=dPitch=0}run=true;$('menu').style.display='none';spawn()};
+$('fire').onpointerdown=e=>{firing=true;$('fire').setPointerCapture(e.pointerId)};
+$('fire').onpointerup=$('fire').onpointercancel=()=>firing=false;
+$('reload').onclick=()=>{if(!reloading&&ammo<20)reloading=1.2};
+const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
+function pos(o){const f=Math.max(W,H)*.8,x=wrap(o.yaw-yaw-dYaw),y=o.pitch-pitch-dPitch;if(Math.abs(x)>1.2)return null;return{x:W/2+Math.tan(x)*f,y:H/2-Math.tan(y)*f,r:f*(o.boss?.7:.28)/o.d}}
+function shoot(){
+ if(reloading)return;if(!ammo){reloading=1.2;return}
+ ammo--;cool=.18;beam=.08;beep(700,.08);
+ let t=null;for(const o of drones){const p=pos(o);if(p&&Math.hypot(p.x-W/2,p.y-H/2)<p.r+14&&(!t||o.d<t.d))t=o}
+ if(t&&--t.hp<=0){drones.splice(drones.indexOf(t),1);score+=t.boss?500:50;beep(180,.25)}
+}
+function frame(now){
+ requestAnimationFrame(frame);
+ const dt=Math.min((now-last)/1000,.05);
+ if(run&&!document.hidden){slow=now-last>30?slow+1:Math.max(0,slow-1);if(slow>60&&scale>.75){scale=.75;size();slow=0}}
+ last=now;g.clearRect(0,0,W,H);if(!run||document.hidden)return;
+ cool-=dt;beam-=dt;hit-=dt;
+ if(reloading&&(reloading-=dt)<=0){reloading=0;ammo=20}
+ if(firing&&cool<=0)shoot();
+ for(const o of drones){
+  o.t+=dt;o.yaw+=Math.sin(o.t)*dt*.2;o.pitch+=Math.cos(o.t*1.3)*dt*.08;o.d=Math.max(2.5,o.d-dt*.15);o.charge-=dt;
+  if(o.charge<=0){hp-=o.boss?15:6;hit=.25;o.charge=Math.max(1.8,4.5-wave*.15);beep(90,.2)}
+  const p=pos(o);if(!p)continue;
+  g.lineWidth=4;g.strokeStyle=o.charge<.8?'#ff3':o.boss?'#f4f':'#4ff';g.fillStyle='#123c';
+  g.beginPath();for(let i=0;i<6;i++){const a=i*Math.PI/3+o.t;g.lineTo(p.x+Math.cos(a)*p.r,p.y+Math.sin(a)*p.r)}g.closePath();g.fill();g.stroke();
+  g.fillStyle=g.strokeStyle;g.beginPath();g.arc(p.x,p.y,p.r*.3,0,7);g.fill();
+ }
+ const near=drones.find(o=>!pos(o));
+ if(near&&drones.every(o=>!pos(o))){g.fillStyle='#fff';g.font='bold 40px sans-serif';g.textAlign='center';g.fillText(wrap(near.yaw-yaw-dYaw)>0?'▶':'◀',wrap(near.yaw-yaw-dYaw)>0?W-40:40,H/2)}
+ g.strokeStyle='#fff';g.lineWidth=2;g.beginPath();g.arc(W/2,H/2,14,0,7);g.stroke();
+ if(beam>0){g.strokeStyle='#4ff';g.lineWidth=5;g.beginPath();g.moveTo(W*.65,H);g.lineTo(W/2,H/2);g.stroke()}
+ if(hit>0){g.fillStyle='#f004';g.fillRect(0,0,W,H)}
+ $('hp').textContent='HP '+Math.max(0,hp);$('info').textContent='WAVE '+wave+'  SCORE '+score;$('ammo').textContent=reloading?'RELOADING':'AMMO '+ammo;
+ if(hp<=0){run=false;firing=false;best=Math.max(best,score);try{localStorage.setItem('best',best)}catch(e){}$('msg').textContent='Game over. Score '+score+' · Best '+best;$('start').textContent='PLAY AGAIN';$('menu').style.display='flex'}
+ else if(!drones.length){hp=Math.min(100,hp+20);spawn()}
+}
+requestAnimationFrame(frame);
+</script>
